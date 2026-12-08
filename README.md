@@ -19,12 +19,11 @@ The stdio server polls matching Hunk sessions every two seconds by default. Conf
 
 ## Crush setup
 
-Run `make build` first, then add this project-local configuration:
+Install the latest release, then register Hunk MCP with Crush:
 
-```bash
-mcp add hunk --type stdio \
-  --command "$HOME/workspace/hangarbay/hunk.mcp/bin/hunk-mcp" \
-  --channel true
+```sh
+curl -fsSL https://raw.githubusercontent.com/hangarbay/hunk.mcp/main/install.sh | sh
+mcp add hunk --type stdio --command /usr/local/bin/hunk-mcp --channel true
 ```
 
 Launch Crush from the checkout to be reviewed. `-repo` is omitted so the MCP process automatically resolves that launch directory to the correct Git root. After restarting Crush, use `get_poll_status` to check session visibility and polling errors.
