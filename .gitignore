@@ -1,7 +1,7 @@
 # If you prefer the allow list template instead of the deny list, see community template:
 # https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
 #
-# Binaries for programs and plugins
+# Committed build outputs
 *.exe
 *.exe~
 *.dll
@@ -29,6 +29,12 @@ go.work.sum
 # env file
 .env
 
+# Personal runtime state
+bin/
+dist/
+/hunk-mcp
+/hunk-bridge
+.hunk-mcp/
 # Editor/IDE
 # .idea/
 # .vscode/
