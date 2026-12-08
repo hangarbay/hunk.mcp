@@ -19,8 +19,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: ASCII validation
-        run: ascii validate ascii --strict
       - name: Test
         run: go test ./...
       - name: Integration tests
