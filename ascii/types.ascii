@@ -1,0 +1,45 @@
+module hunk_mcp.types
+
+type RepositoryPath = Text
+
+type SessionID = Text
+
+type CommentID = Text
+
+type WorkItemID = Text
+
+type DiffRevision = Text
+
+type PollCount = Integer
+
+type PollStatus = {sessions_found: PollCount, sessions_matched: PollCount, discovered: PollCount, queued: PollCount, orphaned: PollCount, error: ?Text}
+
+type CommentAnchor = {file_path: RepositoryPath, hunk_id: Text, start_line: Integer, end_line: Integer, context: Text}
+
+type WorkResult = {status: Text, explanation: Text, affected_paths: List<RepositoryPath>, diff_revision: DiffRevision}
+
+type WorkItem = {id: WorkItemID, review_id: SessionID, comment_id: CommentID, anchor: CommentAnchor, comment: Text, diff_revision: DiffRevision, status: WorkStatus, claimed_by: ?Text, result: ?WorkResult}
+
+enum WorkStatus
+  queued
+  delivered
+  working
+  ready_for_review
+  blocked
+  stale
+
+type ProcessArgs = {repo: RepositoryPath, session: ?SessionID, store: ?RepositoryPath, poll_interval_seconds: Integer, reply_to_hunk: Boolean}
+
+type ProcessExit = {code: Integer, message: Text}
+
+type BuildVersion = Text
+
+relationships work_lifecycle
+  +----------+  has-a 0..*  +----------+
+  | WorkStore|------------>| WorkItem |
+  +----------+              +----+-----+
+                                 | has-a 0..1
+                                 v
+                            +-----------+
+                            | WorkResult|
+                            +-----------+

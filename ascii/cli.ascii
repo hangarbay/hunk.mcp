@@ -1,0 +1,33 @@
+module hunk_mcp.cli
+
+use hunk_mcp.types
+use hunk_mcp.mcp_bridge
+use hunk_mcp.hunk_adapter
+use hunk_mcp.work_store
+use hunk_mcp.versioning
+
+feature command_line_process
+  input: List<Text>
+  output: ProcessExit
+
+  architecture command_assembly
+  +-------------------+       +-------------------+
+  | cmd/hunk-mcp      |------>| internal/cli      |
+  | thin entrypoint   |       | flags and wiring  |
+  +-------------------+       +---------+---------+
+                    |
+                    v
+                +-------------------+
+                | bridge, Hunk, store |
+                +-------------------+
+
+  MUST keep cmd/hunk-mcp as a thin entrypoint which passes args and standard streams to cli.Run.
+  MUST resolve the default repo from cwd to the Git work-tree root, allowing one MCP config to work across repositories.
+  MUST allow explicit repo and session selectors when choosing a checkout or Hunk review.
+  MUST default state to <repo>/.hunk-mcp/work.json and keep private state local.
+  MUST provide --help and --version without starting MCP transport.
+  MUST return a nonzero process code for configuration, repo, store, or MCP serve errors.
+
+  example nested_cwd
+    Crush starts hunk-mcp in /checkout/internal/pkg
+    => repo resolves to /checkout and its matching Hunk session is polled
