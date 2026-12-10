@@ -21,13 +21,23 @@ go run ./cmd/hunk-mcp
 
 The stdio server polls matching Hunk sessions every two seconds by default. Configure this with `-poll-interval`; select a Hunk executable with `-hunk-command`. The local durable store defaults to `<repo>/.hunk-mcp/work.json`; override it with `-store`. This file contains review text and paths, so keep it local.
 
-## Crush setup
+## Installation
 
-Install the latest release, then register Hunk MCP with Crush:
+On macOS, install with Homebrew:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hangarbay/hunk.mcp/main/install.sh | sh
-mcp add hunk --type stdio --command /usr/local/bin/hunk-mcp --channel true
+brew tap hangarbay/tap
+brew install hunk-mcp
+```
+
+On RPM-based Linux, download the matching `hunk-mcp-*.rpm` from the [latest release](https://github.com/hangarbay/hunk.mcp/releases/latest) and install it with `sudo dnf install ./hunk-mcp-*.rpm` or `sudo rpm -i ./hunk-mcp-*.rpm`.
+
+## Crush setup
+
+Register Hunk MCP with Crush:
+
+```sh
+mcp add hunk --type stdio --command hunk-mcp --channel true
 ```
 
 Launch Crush from the checkout to be reviewed. `-repo` is omitted so the MCP process automatically resolves that launch directory to the correct Git root. After restarting Crush, use `get_poll_status` to check session visibility and polling errors.
@@ -58,4 +68,4 @@ make vet
 make release
 ```
 
-`make test` and `make build` run unit tests. `make integTest` runs integration-tagged MCP stdio tests with temporary Git repositories and mocked Hunk CLI output. It does not launch a real Hunk TUI or a real Crush client. `make release` builds Linux/macOS amd64/arm64 tarballs and checksums for `install.sh`.
+`make test` and `make build` run unit tests. `make integTest` runs integration-tagged MCP stdio tests with temporary Git repositories and mocked Hunk CLI output. It does not launch a real Hunk TUI or a real Crush client. `make release` builds Linux/macOS amd64/arm64 release archives; tagged releases are packaged and published by GoReleaser.
