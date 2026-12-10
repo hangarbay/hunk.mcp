@@ -5,7 +5,7 @@ PLATFORMS ?= darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 VERSION_PKG := github.com/hangarbay/hunk.mcp/internal/version
 LDFLAGS := -s -w -X $(VERSION_PKG).Version=$(VERSION)
 
-.PHONY: all build test integTest release run install fmt vet clean
+.PHONY: all build test integTest release publish run install fmt vet clean
 
 all: build
 
@@ -47,6 +47,19 @@ release: unit
 	cd dist && for tarball in *.tar.gz; do \
 		if command -v sha256sum >/dev/null 2>&1; then sha256sum "$$tarball"; else shasum -a 256 "$$tarball"; fi; \
 	done > checksums.txt
+
+publish: unit vet integTest
+	@set -eu; \
+	[ -z "$$(git status --porcelain)" ] || { echo "working tree must be clean" >&2; exit 1; }; \
+	latest=$$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1); \
+	[ -n "$$latest" ] || { echo "no existing version tag found" >&2; exit 1; }; \
+	version=$${latest#v}; \
+	major=$${version%%.*}; rest=$${version#*.}; minor=$${rest%%.*}; patch=$${rest#*.}; \
+	case "$$major.$$minor.$$patch" in *[!0-9.]*) echo "latest tag is not semantic versioning: $$latest" >&2; exit 1 ;; esac; \
+	tag="v$$major.$$((minor + 1)).0"; \
+	git tag "$$tag"; \
+	git push origin "$$tag"; \
+	echo "Published tag $$tag"
 
 run: build
 	./bin/$(BINARY) $(ARGS)
