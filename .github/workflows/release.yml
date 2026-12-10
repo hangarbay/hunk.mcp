@@ -34,4 +34,4 @@ jobs:
       - name: Trigger RPM repository rebuild
         env:
           GH_TOKEN: ${{ secrets.RPM_REPO_GITHUB_TOKEN }}
-        run: gh workflow run publish-rpms.yml --repo hangarbay/rpm-repo --ref main
+        run: gh workflow run publish-rpms.yml --repo hangarbay/rpm.repo --ref main
