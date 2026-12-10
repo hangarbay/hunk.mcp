@@ -1,0 +1,69 @@
+version: 2
+
+project_name: hunk-mcp
+
+builds:
+  - id: hunk-mcp
+    main: ./cmd/hunk-mcp
+    binary: hunk-mcp
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X github.com/hangarbay/hunk.mcp/internal/version.Version={{.Version}}
+    mod_timestamp: '{{ .CommitTimestamp }}'
+
+archives:
+  - formats: [tar.gz]
+    name_template: '{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}'
+    files:
+      - LICENSE*
+      - README.md
+      - install.sh
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+
+brews:
+  - name: hunk-mcp
+    repository:
+      owner: hangarbay
+      name: homebrew-tap
+      token: '{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}'
+    directory: Formula
+    homepage: https://github.com/hangarbay/hunk.mcp
+    description: MCP server that relays Hunk review work to coding agents
+    license: MIT
+    install: |
+      bin.install "hunk-mcp"
+    test: |
+      system "#{bin}/hunk-mcp", "--version"
+
+nfpms:
+  - id: hunk-mcp
+    package_name: hunk-mcp
+    vendor: HangarBay
+    homepage: https://github.com/hangarbay/hunk.mcp
+    maintainer: HangarBay
+    description: MCP server that relays Hunk review work to coding agents
+    license: MIT
+    formats:
+      - rpm
+    bindir: /usr/bin
+    contents:
+      - src: ./LICENSE
+        dst: /usr/share/licenses/hunk-mcp/LICENSE
+        type: ghost
