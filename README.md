@@ -1,5 +1,9 @@
 # Hunk MCP
 
+[![Build](https://github.com/hangarbay/hunk.mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/hangarbay/hunk.mcp/actions/workflows/ci.yml)
+[![Release](https://github.com/hangarbay/hunk.mcp/actions/workflows/release.yml/badge.svg)](https://github.com/hangarbay/hunk.mcp/actions/workflows/release.yml)
+[![Latest Release](https://img.shields.io/github/v/release/hangarbay/hunk.mcp)](https://github.com/hangarbay/hunk.mcp/releases/latest)
+
 A local MCP server that polls Hunk's session daemon for review comments and diffs, queues newly discovered comments durably, and relays them to coding agents through the experimental MCP `claude/channel` notification. Agents can also claim work through MCP tools. The server does not resolve comments, commit, or merge.
 
 ## Requirements
