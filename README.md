@@ -30,7 +30,20 @@ brew tap hangarbay/tap
 brew install hunk-mcp
 ```
 
-On RPM-based Linux, download the matching `hunk-mcp-*.rpm` from the [latest release](https://github.com/hangarbay/hunk.mcp/releases/latest) and install it with `sudo dnf install ./hunk-mcp-*.rpm` or `sudo rpm -i ./hunk-mcp-*.rpm`.
+On RPM-based Linux, configure the HangarBay repository and install with Yum or DNF:
+
+```sh
+sudo tee /etc/yum.repos.d/hangarbay.repo >/dev/null <<'EOF'
+[hangarbay]
+name=HangarBay RPM Repository
+baseurl=https://hangarbay.github.io/rpm-repo/
+enabled=1
+gpgcheck=0
+EOF
+sudo yum install hunk-mcp
+```
+
+Use `sudo dnf install hunk-mcp` on distributions that use DNF. Successful tagged releases trigger an immediate repository rebuild; a daily refresh also reconciles published releases.
 
 ## Crush setup
 
