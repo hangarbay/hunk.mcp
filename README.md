@@ -26,8 +26,8 @@ The stdio server polls matching Hunk sessions every two seconds by default. Conf
 On macOS, install with Homebrew:
 
 ```sh
-brew tap hangarbay/homebrew.repo
-brew install hunk-mcp
+brew tap hangarbay/homebrew.repo https://github.com/hangarbay/homebrew.repo.git
+brew install hangarbay/homebrew.repo/hunk-mcp
 ```
 
 On RPM-based Linux, configure the HangarBay repository and install with Yum or DNF:
