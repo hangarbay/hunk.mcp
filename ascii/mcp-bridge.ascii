@@ -11,7 +11,7 @@ feature mcp_bridge_server
   architecture agent_bridge
     +------------+       +----------------+       +-----------+
     | MCP client |<----->| MCPBridge      |<----->| HunkPoller|
-    | Crush      | stdio | tools + channel|       | + Store   |
+    | Crush      | stdio | tools + channel|       | multi-repo|
     +------------+       +----------------+       +-----------+
 
   relationships bridge_dependencies
@@ -23,7 +23,11 @@ feature mcp_bridge_server
 
   MUST advertise experimental["claude/channel"] during MCP initialization.
   MUST start one process-lifetime poll loop after the first client initializes.
-  MUST poll immediately, then continue at the configured interval until shutdown.
+  MUST poll every configured repository immediately, then continue at the configured interval until shutdown.
+  MUST present each discovered work item with its repository root and repository-relative path.
+  MUST require a configured repository root for manual dispatch when more than one root is configured.
+  MUST validate agent results and affected paths against the root stored on the work item.
+  MUST reply to the Hunk session associated with the completed work item.
   MUST send notifications/claude/channel with non-empty content and string-valued metadata.
   MUST return polling errors and counts through poll_hunk and get_poll_status.
   MUST retain list, claim, and acknowledgement tools as a pull-delivery fallback.

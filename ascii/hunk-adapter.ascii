@@ -4,7 +4,7 @@ use hunk_mcp.types
 use hunk_mcp.work_store
 
 feature discover_review_work
-  input: RepositoryPath
+  input: List<RepositoryPath>
   output: PollStatus
 
   architecture session_poller
@@ -29,7 +29,9 @@ feature discover_review_work
                             +-----------+
 
   MUST enumerate sessions using the documented Hunk session list JSON command.
-  MUST match every session whose repoRoot equals the resolved repository, unless an explicit session ID narrows selection.
+  MUST match every session whose repoRoot equals any configured repository root, unless an explicit session ID narrows selection.
+  MUST use the exact matched repository root for each work item and its result path validation.
+  MUST include the repository root in the work item identity when session IDs can collide across repositories.
   MUST use each listed session's positional ID for review and comment-list commands.
   MUST use comment list as the authoritative source and merge snapshot/review entries by stable ID.
   MUST queue root human comments and human-authored replies idempotently by session and comment/note ID.
@@ -40,6 +42,10 @@ feature discover_review_work
   MUST preserve all work when no matching session is visible, because Hunk may be stopped or unavailable.
   MUST expose session-found, session-matched, discovery, queue, orphan, and poll-error information.
 
-  example multi_session_poll
-    session list returns two sessions for the same repoRoot
-    => poll both sessions and enqueue each unseen human comment once
+  example multi_repository_poll
+    session list returns sessions rooted at /workspace/api and /workspace/web
+    => poll both roots and enqueue work scoped to each matching repository
+
+  example ambiguous_session_selector
+    multiple repositories are configured with a session selector
+    => reject configuration before polling

@@ -13,9 +13,10 @@ import (
 // unexpected field makes the payload malformed and it is dropped.
 func TestChannelParamsMatchClientValidation(t *testing.T) {
 	item := store.WorkItem{
-		ID:            "session-1:comment-1",
+		ID:            "/repo:session-1:comment-1",
 		ReviewID:      "session-1",
 		CommentID:     "comment-1",
+		Repository:    "/repo",
 		HunkID:        "pkg/file.go:2",
 		FilePath:      "pkg/file.go",
 		StartLine:     10,

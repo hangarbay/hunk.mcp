@@ -40,6 +40,27 @@ func TestDispatchIsDurableAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestDispatchSeparatesRepositoriesWithSameReviewAndCommentIDs(t *testing.T) {
+	firstRepository := t.TempDir()
+	secondRepository := t.TempDir()
+	workStore, err := Open(filepath.Join(t.TempDir(), "work.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := DispatchInput{ReviewID: "review", CommentID: "comment", FilePath: "file.go", Comment: "Fix this", DiffRevision: "rev"}
+	first, err := workStore.Dispatch(input, firstRepository, "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := workStore.Dispatch(input, secondRepository, "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID || len(workStore.List()) != 2 || first.Repository == second.Repository {
+		t.Fatalf("repository work items collided: %#v %#v", first, second)
+	}
+}
+
 func TestWorkLifecycleAndStaleRevision(t *testing.T) {
 	repository := t.TempDir()
 	store, err := Open(filepath.Join(t.TempDir(), "work.json"))

@@ -22,12 +22,14 @@ feature command_line_process
                 +-------------------+
 
   MUST keep cmd/hunk-mcp as a thin entrypoint which passes args and standard streams to cli.Run.
-  MUST resolve the default repo from cwd to the Git work-tree root, allowing one MCP config to work across repositories.
-  MUST allow explicit repo and session selectors when choosing a checkout or Hunk review.
-  MUST default state to <repo>/.hunk-mcp/work.json and keep private state local.
+  MUST resolve the default repo from cwd to the Git work-tree root when no repositories are configured.
+  MUST accept one or more explicit repository paths, resolve each to a Git work-tree root, and deduplicate identical roots.
+  MUST allow an optional Hunk session selector when exactly one repository is configured.
+  MUST reject a session selector when multiple repositories are configured.
+  MUST default state to <first-repo>/.hunk-mcp/work.json and keep private state local.
   MUST provide --help and --version without starting MCP transport.
   MUST return a nonzero process code for configuration, repo, store, or MCP serve errors.
 
-  example nested_cwd
-    Crush starts hunk-mcp in /checkout/internal/pkg
-    => repo resolves to /checkout and its matching Hunk session is polled
+  example multiple_repositories
+    Crush starts hunk-mcp in /workspace with --repo /workspace/api --repo /workspace/web
+    => sessions rooted at either Git work-tree root are polled and work paths stay repository-scoped

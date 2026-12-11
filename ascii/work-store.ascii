@@ -25,7 +25,7 @@ feature durable_work_store
   MUST require non-empty review and comment IDs, comment text, and diff revision when dispatching.
   MUST require a repository-relative file path contained under the selected repository root.
   MUST reject invalid line ranges and revisions that differ from the captured diff revision.
-  MUST use Hunk session ID plus comment ID as the stable idempotency key.
+  MUST use repository root, Hunk session ID, and comment ID as the stable idempotency key.
   MUST persist a new item atomically before reporting successful dispatch.
   MUST return an existing item on duplicate delivery without creating another item.
   MUST reject empty claimants, conflicting claims, stale claims, and acknowledgements by the wrong agent.

@@ -30,6 +30,9 @@ func (r *fakeHunkRunner) Run(_ context.Context, command string, args ...string) 
 	case strings.Contains(joined, "session list"):
 		return r.listOutput, nil
 	case strings.Contains(joined, "session review"):
+		if len(args) > 0 && args[len(args)-1] == "same-session" {
+			return r.reviewOutput, nil
+		}
 		if len(args) == 0 || (args[len(args)-1] != "session-1" && args[len(args)-1] != "session-2" && args[len(args)-1] != "other") {
 			return nil, fmt.Errorf("missing positional session id: %v", args)
 		}
@@ -47,6 +50,10 @@ func (r *fakeHunkRunner) Run(_ context.Context, command string, args ...string) 
 	default:
 		return nil, nil
 	}
+}
+
+func workItemTestID(repository, session, comment string) string {
+	return filepath.Clean(repository) + ":" + session + ":" + comment
 }
 
 func TestHunkPollerFindsNewLiveCommentsAndNotes(t *testing.T) {
@@ -71,15 +78,15 @@ func TestHunkPollerFindsNewLiveCommentsAndNotes(t *testing.T) {
 	if first.SessionsFound != 3 || first.SessionsMatched != 2 || first.Discovered != 4 || len(first.Queued) != 4 {
 		t.Fatalf("expected two newly queued Hunk comments, got %#v", first)
 	}
-	live, err := workStore.Get("session-1:live-1")
+	live, err := workStore.Get(workItemTestID(repository, "session-1", "live-1"))
 	if err != nil || live.Comment != "Fix this\n\nAvoid nil" || live.StartLine != 4 || live.FilePath != "pkg/a.go" {
 		t.Fatalf("unexpected imported live comment: %#v, %v", live, err)
 	}
-	note, err := workStore.Get("session-1:note-1")
+	note, err := workStore.Get(workItemTestID(repository, "session-1", "note-1"))
 	if err != nil || note.StartLine != 8 || note.EndLine != 9 || note.FilePath != "pkg/b.go" {
 		t.Fatalf("unexpected imported review note: %#v, %v", note, err)
 	}
-	if _, err := workStore.Get("session-1:agent-note"); err == nil {
+	if _, err := workStore.Get(workItemTestID(repository, "session-1", "agent-note")); err == nil {
 		t.Fatal("agent-authored note was incorrectly relayed")
 	}
 	if _, err := json.Marshal(first); err != nil {
@@ -97,9 +104,22 @@ func TestHunkPollerFindsNewLiveCommentsAndNotes(t *testing.T) {
 	if _, err := poller.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := workStore.Get("session-1:live-1")
+	stale, err := workStore.Get(workItemTestID(repository, "session-1", "live-1"))
 	if err != nil || stale.Status != store.StatusStale {
 		t.Fatalf("changed Hunk diff did not mark existing work stale: %#v, %v", stale, err)
+	}
+}
+
+func TestReplyToCommentUsesTheWorkItemRepository(t *testing.T) {
+	repository := t.TempDir()
+	runner := &fakeHunkRunner{}
+	poller := &HunkPoller{Runner: runner}
+	if err := poller.ReplyToComment(context.Background(), repository, "session-1", "comment-1", "Fixed", "agent"); err != nil {
+		t.Fatal(err)
+	}
+	call := strings.Join(runner.calls[0], " ")
+	if !strings.Contains(call, "--repo "+repository) || !strings.Contains(call, "session-1 --repo "+repository+" --reply-to comment-1") {
+		t.Fatalf("reply did not target its repository and thread: %s", call)
 	}
 }
 
@@ -130,11 +150,11 @@ func TestHunkPollerQueuesUserRepliesButNotAgentOnes(t *testing.T) {
 	if first.Discovered != 3 || len(first.Queued) != 3 {
 		t.Fatalf("expected the root comments plus the user reply to queue, got %#v", first)
 	}
-	reply, err := workStore.Get("session-1:user-reply-1")
+	reply, err := workStore.Get(workItemTestID(repository, "session-1", "user-reply-1"))
 	if err != nil || reply.Comment != "Follow-up reply" {
 		t.Fatalf("user follow-up reply was not queued: %#v, %v", reply, err)
 	}
-	if _, err := workStore.Get("session-1:agent-note-reply"); err == nil {
+	if _, err := workStore.Get(workItemTestID(repository, "session-1", "agent-note-reply")); err == nil {
 		t.Fatal("agent-authored reply was queued as new work")
 	}
 }
@@ -165,7 +185,7 @@ func TestHunkPollerMarksItemsStaleWhenSessionDisappears(t *testing.T) {
 	if second.Orphaned != 1 {
 		t.Fatalf("expected one item orphaned by the Hunk restart, got %#v", second)
 	}
-	orphan, err := workStore.Get("session-1:live-1")
+	orphan, err := workStore.Get(workItemTestID(repository, "session-1", "live-1"))
 	if err != nil || orphan.Status != store.StatusStale {
 		t.Fatalf("orphaned item was not marked stale: %#v, %v", orphan, err)
 	}
@@ -177,6 +197,29 @@ func TestHunkPollerMarksItemsStaleWhenSessionDisappears(t *testing.T) {
 	}
 	if third.Orphaned != 0 {
 		t.Fatalf("a stopped Hunk should not orphan more items: %#v", third)
+	}
+}
+
+func TestHunkPollerMatchesMultipleRepositoriesAndSeparatesWork(t *testing.T) {
+	firstRepository := t.TempDir()
+	secondRepository := t.TempDir()
+	workStore, err := store.Open(filepath.Join(t.TempDir(), "work.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeHunkRunner{
+		listOutput:   []byte(`{"sessions":[{"sessionId":"same-session","repoRoot":` + quoteJSON(t, firstRepository) + `,"snapshot":{"state":{}}},{"sessionId":"same-session","repoRoot":` + quoteJSON(t, secondRepository) + `,"snapshot":{"state":{}}}]}`),
+		reviewOutput: []byte(`{"review":{"files":[{"path":"pkg/a.go","patch":"@@ same"}],"reviewNotes":[]}}`),
+		comments:     []byte(`{"comments":[{"commentId":"same-comment","filePath":"pkg/a.go","line":4,"summary":"Fix this"}]}`),
+		notes:        []byte(`{"comments":[]}`),
+	}
+	poller := &HunkPoller{Runner: runner, Repositories: []string{firstRepository, secondRepository}, Store: workStore}
+	polled, err := poller.Poll(context.Background())
+	if err != nil || polled.SessionsMatched != 2 || len(polled.Queued) != 2 {
+		t.Fatalf("expected both child repositories to be polled independently, got %#v, %v", polled, err)
+	}
+	if len(workStore.List()) != 2 || polled.Queued[0].Repository == polled.Queued[1].Repository {
+		t.Fatalf("repository-specific comments collided: %#v", polled.Queued)
 	}
 }
 

@@ -129,10 +129,6 @@ func (r *fakeHunkRunner) Run(_ context.Context, command string, args ...string) 
 		return nil, fmt.Errorf("unexpected Hunk executable %q", command)
 	}
 	joined := strings.Join(args, " ")
-	sessionID := ""
-	if len(args) > 0 {
-		sessionID = args[len(args)-1]
-	}
 	switch {
 	case strings.Contains(joined, "session list"):
 		if r.listRaw != nil {
@@ -144,16 +140,32 @@ func (r *fakeHunkRunner) Run(_ context.Context, command string, args ...string) 
 		}
 		return json.Marshal(map[string]any{"sessions": sessions})
 	case strings.Contains(joined, "session review"):
+		reviewSessionID := args[len(args)-1]
+		if len(args) > 0 {
+			for _, candidate := range []string{"api-session", "web-session"} {
+				if args[len(args)-1] == candidate {
+					reviewSessionID = candidate
+				}
+			}
+		}
 		files := []map[string]any{}
-		if patch, ok := r.patches[sessionID]; ok {
+		if patch, ok := r.patches[reviewSessionID]; ok {
 			files = append(files, map[string]any{"path": "pkg/service.go", "patch": patch})
 		}
-		return json.Marshal(map[string]any{"review": map[string]any{"sessionId": sessionID, "files": files, "reviewNotes": r.notes[sessionID]}})
+		return json.Marshal(map[string]any{"review": map[string]any{"sessionId": reviewSessionID, "files": files, "reviewNotes": r.notes[reviewSessionID]}})
 	case strings.Contains(joined, "session comment list"):
-		if strings.Contains(joined, "--type user") {
-			return json.Marshal(map[string]any{"comments": r.notes[sessionID]})
+		commentSessionID := args[len(args)-1]
+		if r.listRaw != nil && strings.Contains(joined, "--type user") {
+			for _, candidate := range []string{"api-session", "web-session"} {
+				if strings.HasSuffix(joined, candidate) {
+					commentSessionID = candidate
+				}
+			}
 		}
-		return json.Marshal(map[string]any{"comments": r.comments[sessionID]})
+		if strings.Contains(joined, "--type user") {
+			return json.Marshal(map[string]any{"comments": r.notes[commentSessionID]})
+		}
+		return json.Marshal(map[string]any{"comments": r.comments[commentSessionID]})
 	case strings.Contains(joined, "session comment add"):
 		return nil, r.replyErr
 	default:
@@ -210,7 +222,7 @@ func TestHunkCommentToAgentChannelIntegration(t *testing.T) {
 	if pollResult.SessionsFound != 2 || pollResult.SessionsMatched != 2 {
 		t.Fatalf("expected both sessions to poll: %#v", pollResult)
 	}
-	item, err := workStore.Get("live-session:comment-admin-check")
+	item, err := workStore.Get(filepath.Clean(repository) + ":live-session:comment-admin-check")
 	if err != nil || item.Comment != "Reject admin as a valid value" || item.FilePath != "pkg/service.go" {
 		t.Fatalf("unexpected imported item: %#v, %v", item, err)
 	}
@@ -237,23 +249,74 @@ func TestHunkCommentToAgentChannelIntegration(t *testing.T) {
 		t.Fatalf("unexpected poll status: %#v", pollStatus)
 	}
 
-	claimed := parseItem(t, invokeTool(t, instance, "claim_work_item", map[string]any{"id": "live-session:comment-followup", "agent": "integration-agent"}))
+	claimed := parseItem(t, invokeTool(t, instance, "claim_work_item", map[string]any{"id": filepath.Clean(repository) + ":live-session:comment-followup", "agent": "integration-agent"}))
 	if claimed.Comment != "Check the next line" || claimed.Status != store.StatusDelivered {
 		t.Fatalf("agent could not claim the polled comment: %#v", claimed)
 	}
 
 	runner.patches["live-session"] = diff + "\n@@ revision two"
 	invokeTool(t, instance, "poll_hunk", nil)
-	stale, err := workStore.Get("live-session:comment-followup")
+	stale, err := workStore.Get(filepath.Clean(repository) + ":live-session:comment-followup")
 	if err != nil || stale.Status != store.StatusStale {
 		t.Fatalf("changed diff did not stale the claimed item: %#v, %v", stale, err)
 	}
 
 	runner.sessions = []string{"restarted-session"}
 	invokeTool(t, instance, "poll_hunk", nil)
-	orphan, err := workStore.Get("live-session:comment-admin-check")
+	orphan, err := workStore.Get(filepath.Clean(repository) + ":live-session:comment-admin-check")
 	if err != nil || orphan.Status != store.StatusStale {
 		t.Fatalf("Hunk restart did not orphan the original session's items: %#v, %v", orphan, err)
+	}
+}
+
+func TestMCPMultiRepositoryPollingAndWorkRoutingIntegration(t *testing.T) {
+	firstRepository, firstDiff := prepareRepository(t)
+	secondRepository, secondDiff := prepareRepository(t)
+	runner := newFakeRunner(t, "")
+	firstRepoJSON, err := json.Marshal(firstRepository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondRepoJSON, err := json.Marshal(secondRepository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.listRaw = []byte(`{"sessions":[{"sessionId":"api-session","repoRoot":` + string(firstRepoJSON) + `,"snapshot":{"state":{}}},{"sessionId":"web-session","repoRoot":` + string(secondRepoJSON) + `,"snapshot":{"state":{}}}]}`)
+	runner.patches["api-session"] = firstDiff
+	runner.patches["web-session"] = secondDiff
+	runner.addComment("api-session", hunk.HunkLiveComment{CommentID: "same-comment", FilePath: "pkg/service.go", Line: 3, Summary: "Fix API"})
+	runner.addComment("web-session", hunk.HunkLiveComment{CommentID: "same-comment", FilePath: "pkg/service.go", Line: 3, Summary: "Fix web"})
+	workStore, err := store.Open(filepath.Join(t.TempDir(), "work.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	poller := &hunk.HunkPoller{Runner: runner, Repositories: []string{firstRepository, secondRepository}, Store: workStore, Command: "hunk"}
+	instance := start(t, workStore, bridge.Options{Repositories: []string{firstRepository, secondRepository}, Poller: poller, PollInterval: time.Hour, ReplyOnResult: true})
+
+	response := invokeTool(t, instance, "poll_hunk", nil)
+	var polled hunk.PollResult
+	decodeInto(t, response, &polled)
+	if polled.SessionsMatched != 2 {
+		t.Fatalf("expected sessions from both configured repositories, got %#v", polled)
+	}
+	items := workStore.List()
+	if len(items) != 2 || items[0].ID == items[1].ID {
+		t.Fatalf("same comment IDs in separate repositories collided: %#v", items)
+	}
+
+	assertToolError(t, invokeTool(t, instance, "dispatch_review_comment", map[string]any{"review_id": "manual", "comment_id": "no-repo", "file_path": "pkg/service.go", "comment": "Needs a repository", "diff_revision": "rev"}), "repository is required")
+	item := items[0]
+	item = parseItem(t, invokeTool(t, instance, "claim_work_item", map[string]any{"id": item.ID, "agent": "integration-agent"}))
+	item = parseItem(t, invokeTool(t, instance, "acknowledge_work_item", map[string]any{"id": item.ID, "agent": "integration-agent"}))
+	completedResult := invokeTool(t, instance, "submit_work_result", map[string]any{"id": item.ID, "agent": "integration-agent", "status": "implemented", "explanation": "Fixed in the selected child", "affected_paths": []string{"pkg/service.go"}, "diff_revision": item.DiffRevision})
+	var completed bridge.CompleteResponse
+	decodeInto(t, completedResult, &completed)
+	if !completed.Replied || completed.Repository != item.Repository {
+		t.Fatalf("result was not scoped back to its originating repository: %#v", completed)
+	}
+	reply := runner.findReply(item.CommentID)
+	if reply == nil || !strings.Contains(strings.Join(reply, " "), "--repo "+item.Repository) {
+		t.Fatalf("Hunk reply did not target originating repository %s: %#v", item.Repository, runner.lastCalls())
 	}
 }
 

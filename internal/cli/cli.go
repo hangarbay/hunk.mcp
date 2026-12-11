@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/hangarbay/hunk.mcp/internal/bridge"
@@ -28,9 +29,9 @@ Usage:
   hunk-mcp [options]
 
 Options:
-  -repo <path>            repository directory; resolved to its git work tree root
-  -session <id>           poll only this Hunk session
-  -store <path>           work item store path (default <repo>/.hunk-mcp/work.json)
+  -repo <path>            repository directory; repeat for each git work tree root
+  -session <id>           poll only this Hunk session (single -repo only)
+  -store <path>           work item store path (default <first-repo>/.hunk-mcp/work.json)
   -poll-interval <dur>    background poll cadence (default 2s)
   -hunk-command <cmd>     Hunk CLI executable (default "hunk")
   -reply-to-hunk          post agent results on the Hunk thread (default true)
@@ -54,47 +55,73 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	flags := flag.NewFlagSet("hunk-mcp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	repoFlag := flags.String("repo", ".", "repository directory; resolved to its git work tree root")
+	var repoFlags stringListFlag
+	flags.Var(&repoFlags, "repo", "repository directory; repeat for each git work tree root")
 	storeFlag := flags.String("store", "", "work item store path")
 	pollIntervalFlag := flags.Duration("poll-interval", 2*time.Second, "interval for checking Hunk comments and diff changes")
 	hunkCommandFlag := flags.String("hunk-command", "hunk", "Hunk CLI executable")
-	sessionFlag := flags.String("session", "", "Hunk session ID; defaults to every session matching the repository")
+	sessionFlag := flags.String("session", "", "Hunk session ID; only valid with one -repo")
 	replyFlag := flags.Bool("reply-to-hunk", true, "post agent results as replies on the Hunk comment thread")
 	if err := flags.Parse(args); err != nil {
 		return exitFailure
 	}
 
-	if err := run(*repoFlag, *storeFlag, *pollIntervalFlag, *hunkCommandFlag, *sessionFlag, *replyFlag); err != nil {
+	if err := run(repoFlags, *storeFlag, *pollIntervalFlag, *hunkCommandFlag, *sessionFlag, *replyFlag); err != nil {
 		fmt.Fprintf(stderr, "hunk-mcp: %v\n", err)
 		return exitFailure
 	}
 	return exitClean
 }
 
-func run(repoOption, storeOption string, pollInterval time.Duration, hunkCommand, session string, replyOnResult bool) error {
-	root, err := hunk.ResolveRepository(repoOption)
-	if err != nil {
-		return err
+type stringListFlag []string
+
+func (f *stringListFlag) String() string {
+	return strings.Join(*f, ",")
+}
+
+func (f *stringListFlag) Set(value string) error {
+	*f = append(*f, value)
+	return nil
+}
+
+func run(repoOptions stringListFlag, storeOption string, pollInterval time.Duration, hunkCommand, session string, replyOnResult bool) error {
+	if len(repoOptions) == 0 {
+		repoOptions = stringListFlag{"."}
+	}
+	if session != "" && len(repoOptions) > 1 {
+		return fmt.Errorf("-session can only be used with one -repo")
+	}
+	roots := make([]string, 0, len(repoOptions))
+	seenRoots := make(map[string]struct{}, len(repoOptions))
+	for _, option := range repoOptions {
+		root, err := hunk.ResolveRepository(option)
+		if err != nil {
+			return err
+		}
+		if _, exists := seenRoots[root]; !exists {
+			roots = append(roots, root)
+			seenRoots[root] = struct{}{}
+		}
 	}
 	storePath := storeOption
 	if storePath == "" {
-		storePath = filepath.Join(root, ".hunk-mcp", "work.json")
+		storePath = filepath.Join(roots[0], ".hunk-mcp", "work.json")
 	} else if !filepath.IsAbs(storePath) {
-		storePath = filepath.Join(root, storePath)
+		storePath = filepath.Join(roots[0], storePath)
 	}
 	workStore, err := store.Open(storePath)
 	if err != nil {
 		return err
 	}
 	poller := &hunk.HunkPoller{
-		Runner:     hunk.ExecRunner{},
-		Command:    hunkCommand,
-		Repository: root,
-		Store:      workStore,
-		SessionID:  session,
+		Runner:       hunk.ExecRunner{},
+		Command:      hunkCommand,
+		Repositories: roots,
+		Store:        workStore,
+		SessionID:    session,
 	}
 	mcpServer := bridge.NewServer(workStore, bridge.Options{
-		Repository:    root,
+		Repositories:  roots,
 		Poller:        poller,
 		PollInterval:  pollInterval,
 		ReplyOnResult: replyOnResult,

@@ -44,7 +44,7 @@ func Open(path string) (*Store, error) {
 }
 
 // Dispatch queues a comment and returns the stored item. Dispatching the same
-// review and comment twice is idempotent and returns the existing item.
+// repository, review, and comment twice is idempotent and returns the existing item.
 func (s *Store) Dispatch(input DispatchInput, repository, revision string) (WorkItem, error) {
 	item, _, err := s.DispatchNew(input, repository, revision)
 	return item, err
@@ -69,7 +69,7 @@ func (s *Store) DispatchNew(input DispatchInput, repository, revision string) (W
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id := input.ReviewID + ":" + input.CommentID
+	id := workItemID(repository, input.ReviewID, input.CommentID)
 	if existing, ok := s.items[id]; ok {
 		return existing, false, nil
 	}
@@ -245,6 +245,14 @@ func (s *Store) persist() error {
 		return fmt.Errorf("replace work store: %w", err)
 	}
 	return nil
+}
+
+func workItemID(repository, reviewID, commentID string) string {
+	root, err := filepath.Abs(repository)
+	if err != nil || root == "" {
+		return reviewID + ":" + commentID
+	}
+	return root + ":" + reviewID + ":" + commentID
 }
 
 func safePath(repository, path string) (string, error) {

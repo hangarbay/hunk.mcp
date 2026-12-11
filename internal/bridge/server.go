@@ -41,6 +41,7 @@ type CompleteResponse struct {
 type Server struct {
 	store         *store.Store
 	repository    string
+	repositories  []string
 	version       string
 	poller        *hunk.HunkPoller
 	interval      time.Duration
@@ -58,6 +59,7 @@ type Server struct {
 // ReplyOnResult posts agent results back on the Hunk thread.
 type Options struct {
 	Repository    string
+	Repositories  []string
 	Version       string
 	Poller        *hunk.HunkPoller
 	PollInterval  time.Duration
@@ -71,9 +73,18 @@ func NewServer(store *store.Store, options Options) *Server {
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
+	repositories := append([]string(nil), options.Repositories...)
+	if len(repositories) == 0 && options.Repository != "" {
+		repositories = []string{options.Repository}
+	}
+	repository := options.Repository
+	if repository == "" && len(repositories) > 0 {
+		repository = repositories[0]
+	}
 	return &Server{
 		store:         store,
-		repository:    options.Repository,
+		repository:    repository,
+		repositories:  repositories,
 		version:       options.Version,
 		poller:        options.Poller,
 		interval:      interval,
@@ -111,7 +122,7 @@ func (s *Server) MCP() *server.MCPServer {
 	})
 
 	s.mcp = mcpServer
-	mcpServer.AddTool(mcp.NewTool("dispatch_review_comment", mcp.WithDescription("Manually queue a Hunk-anchored comment when automatic CLI polling is unavailable."), mcp.WithString("review_id", mcp.Required()), mcp.WithString("comment_id", mcp.Required()), mcp.WithString("hunk_id"), mcp.WithString("file_path", mcp.Required()), mcp.WithNumber("start_line"), mcp.WithNumber("end_line"), mcp.WithString("anchor_context"), mcp.WithString("comment", mcp.Required()), mcp.WithString("diff_revision", mcp.Required())), s.dispatch)
+	mcpServer.AddTool(mcp.NewTool("dispatch_review_comment", mcp.WithDescription("Manually queue a Hunk-anchored comment when automatic CLI polling is unavailable."), mcp.WithString("repository", mcp.Required()), mcp.WithString("review_id", mcp.Required()), mcp.WithString("comment_id", mcp.Required()), mcp.WithString("hunk_id"), mcp.WithString("file_path", mcp.Required()), mcp.WithNumber("start_line"), mcp.WithNumber("end_line"), mcp.WithString("anchor_context"), mcp.WithString("comment", mcp.Required()), mcp.WithString("diff_revision", mcp.Required())), s.dispatch)
 	mcpServer.AddTool(mcp.NewTool("poll_hunk", mcp.WithDescription("Poll Hunk's local session daemon for new inline comments and review notes; returns visible/matched session counts, discoveries, and any error.")), s.poll)
 	mcpServer.AddTool(mcp.NewTool("get_poll_status", mcp.WithDescription("Show the latest background Hunk poll counts and error.")), s.pollStatus)
 	mcpServer.AddTool(mcp.NewTool("list_work_items", mcp.WithDescription("List discovered work items and delivery status.")), s.list)
@@ -152,7 +163,7 @@ func (s *Server) pollStatusFor(polled hunk.PollResult, err error) PollStatus {
 	} else if polled.SessionsFound == 0 {
 		status.Error = "no Hunk sessions visible to this Hunk CLI process"
 	} else if polled.SessionsMatched == 0 {
-		status.Error = fmt.Sprintf("found %d Hunk sessions, but none matched repository %s", polled.SessionsFound, s.repository)
+		status.Error = fmt.Sprintf("found %d Hunk sessions, but none matched configured repositories %s", polled.SessionsFound, strings.Join(s.repositories, ", "))
 	}
 	return status
 }
@@ -219,7 +230,17 @@ func (s *Server) dispatch(_ context.Context, request mcp.CallToolRequest) (*mcp.
 	start, _ := request.RequireFloat("start_line")
 	end, _ := request.RequireFloat("end_line")
 	input := store.DispatchInput{ReviewID: request.GetString("review_id", ""), CommentID: request.GetString("comment_id", ""), HunkID: request.GetString("hunk_id", ""), FilePath: request.GetString("file_path", ""), StartLine: int(start), EndLine: int(end), AnchorContext: request.GetString("anchor_context", ""), Comment: request.GetString("comment", ""), DiffRevision: request.GetString("diff_revision", "")}
-	item, err := s.store.Dispatch(input, s.repository, input.DiffRevision)
+	repository := s.repository
+	if len(s.repositories) > 1 || repository == "" {
+		repository = request.GetString("repository", "")
+	}
+	if repository == "" {
+		return mcp.NewToolResultError("repository is required when multiple repositories are configured"), nil
+	}
+	if !configuredRepository(s.repositories, repository) {
+		return mcp.NewToolResultError("repository is not configured"), nil
+	}
+	item, err := s.store.Dispatch(input, repository, input.DiffRevision)
 	return result(item, err)
 }
 
@@ -256,7 +277,21 @@ func (s *Server) acknowledge(_ context.Context, request mcp.CallToolRequest) (*m
 	return result(item, err)
 }
 
+func configuredRepository(repositories []string, repository string) bool {
+	for _, configured := range repositories {
+		if configured == repository {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) complete(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	itemID := request.GetString("id", "")
+	item, itemErr := s.store.Get(itemID)
+	if itemErr != nil {
+		return result(store.WorkItem{}, itemErr)
+	}
 	var paths []string
 	if raw, ok := request.GetArguments()["affected_paths"]; ok {
 		data, err := json.Marshal(raw)
@@ -265,13 +300,13 @@ func (s *Server) complete(ctx context.Context, request mcp.CallToolRequest) (*mc
 		}
 	}
 	workResult := store.Result{Status: request.GetString("status", ""), Explanation: request.GetString("explanation", ""), AffectedPaths: paths}
-	output, err := s.store.Complete(request.GetString("id", ""), request.GetString("agent", ""), s.repository, request.GetString("diff_revision", ""), workResult)
+	output, err := s.store.Complete(itemID, request.GetString("agent", ""), item.Repository, request.GetString("diff_revision", ""), workResult)
 	if err != nil {
 		return result(output, err)
 	}
 	response := CompleteResponse{WorkItem: output}
 	if s.replyOnResult && s.poller != nil {
-		if replyErr := s.poller.ReplyToComment(ctx, output.ReviewID, output.CommentID, replySummary(output.Result), "hunk-mcp"); replyErr != nil {
+		if replyErr := s.poller.ReplyToComment(ctx, output.Repository, output.ReviewID, output.CommentID, replySummary(output.Result), "hunk-mcp"); replyErr != nil {
 			response.ReplyError = replyErr.Error()
 		} else {
 			response.Replied = true

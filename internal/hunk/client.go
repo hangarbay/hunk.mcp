@@ -41,13 +41,14 @@ func (r ExecRunner) Run(ctx context.Context, command string, args ...string) ([]
 	return output, nil
 }
 
-// HunkPoller reads the Hunk CLI's session state and queues new review comments
-// as work items. Repository selects which live sessions are polled, SessionID
-// narrows polling to one session, and Store receives whatever is discovered.
+// HunkPoller reads Hunk session state and queues new review comments as work
+// items. Repositories selects the exact roots to poll, SessionID narrows polling
+// to one session, and Store receives repository-scoped work.
 type HunkPoller struct {
 	Runner       CommandRunner
 	Command      string
 	Repository   string
+	Repositories []string
 	Store        *store.Store
 	SessionID    string
 	LastRevision string
@@ -120,17 +121,25 @@ type PollResult struct {
 }
 
 // Poll queries the Hunk CLI once and queues root comments and user review
-// notes that are not already stored. Items whose diff revision changed are
+// notes for configured repositories. Items whose diff revision changed are
 // marked stale. Poll is safe for concurrent use.
 func (p *HunkPoller) Poll(ctx context.Context) (PollResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.Runner == nil || p.Store == nil || p.Repository == "" {
+	if p.Runner == nil || p.Store == nil || (p.Repository == "" && len(p.Repositories) == 0) {
 		return PollResult{}, errors.New("Hunk poller requires a command runner, store, and repository")
 	}
-	repo, err := filepath.Abs(p.Repository)
-	if err != nil {
-		return PollResult{}, err
+	repositories := p.Repositories
+	if len(repositories) == 0 {
+		repositories = []string{p.Repository}
+	}
+	roots := make(map[string]struct{}, len(repositories))
+	for _, repository := range repositories {
+		root, err := filepath.Abs(repository)
+		if err != nil {
+			return PollResult{}, err
+		}
+		roots[filepath.Clean(root)] = struct{}{}
 	}
 	command := p.Command
 	if command == "" {
@@ -146,7 +155,7 @@ func (p *HunkPoller) Poll(ctx context.Context) (PollResult, error) {
 	}
 	result := PollResult{SessionsFound: len(listing.Sessions), Queued: make([]store.WorkItem, 0)}
 	for _, session := range listing.Sessions {
-		if session.SessionID == "" || (p.SessionID != "" && session.SessionID != p.SessionID) || !samePath(session.RepoRoot, repo) {
+		if session.SessionID == "" || (p.SessionID != "" && session.SessionID != p.SessionID) || !matchesRepository(session.RepoRoot, roots) {
 			continue
 		}
 		result.SessionsMatched++
@@ -166,17 +175,19 @@ func (p *HunkPoller) Poll(ctx context.Context) (PollResult, error) {
 			patches[filepath.ToSlash(file.Path)] = file.Patch
 		}
 		revision := diffRevision(session.SessionID, patches)
-		previousRevision := p.revisions[session.SessionID]
-		if previousRevision == "" {
+		matchedRepository := filepath.Clean(session.RepoRoot)
+		revisionKey := matchedRepository + ":" + session.SessionID
+		previousRevision := p.revisions[revisionKey]
+		if previousRevision == "" && len(roots) == 1 {
 			previousRevision = p.LastRevision
 		}
 		if previousRevision != "" && previousRevision != revision {
-			p.markStale(session.SessionID, revision)
+			p.markStale(matchedRepository, session.SessionID, revision)
 		}
 		if p.revisions == nil {
 			p.revisions = make(map[string]string)
 		}
-		p.revisions[session.SessionID] = revision
+		p.revisions[revisionKey] = revision
 		p.LastRevision = revision
 		commentOutput, err := p.Runner.Run(ctx, command, "session", "comment", "list", "--type", "live", "--json", session.SessionID)
 		if err != nil {
@@ -198,7 +209,7 @@ func (p *HunkPoller) Poll(ctx context.Context) (PollResult, error) {
 			if comment.ParentID != "" {
 				continue
 			}
-			if err := p.queueComment(&result, repo, revision, session.SessionID, comment.CommentID, comment.FilePath, fmt.Sprintf("%s:%d", comment.FilePath, comment.HunkIndex), comment.Line, comment.Line, comment.Summary, comment.Rationale, ""); err != nil {
+			if err := p.queueComment(&result, matchedRepository, revision, session.SessionID, comment.CommentID, comment.FilePath, fmt.Sprintf("%s:%d", comment.FilePath, comment.HunkIndex), comment.Line, comment.Line, comment.Summary, comment.Rationale, ""); err != nil {
 				return result, err
 			}
 		}
@@ -223,7 +234,7 @@ func (p *HunkPoller) Poll(ctx context.Context) (PollResult, error) {
 				continue
 			}
 			start, end := noteRange(note)
-			if err := p.queueComment(&result, repo, revision, session.SessionID, note.NoteID, note.FilePath, hunkIndexID(note.FilePath, note.HunkIndex), start, end, note.Body, "", note.Title); err != nil {
+			if err := p.queueComment(&result, matchedRepository, revision, session.SessionID, note.NoteID, note.FilePath, hunkIndexID(note.FilePath, note.HunkIndex), start, end, note.Body, "", note.Title); err != nil {
 				return result, err
 			}
 		}
@@ -234,20 +245,20 @@ func (p *HunkPoller) Poll(ctx context.Context) (PollResult, error) {
 	return result, nil
 }
 
-// markOrphaned flags work items whose Hunk session is gone. Hunk keeps review
-// notes in session state, so restarting Hunk drops them; those items can never
-// be completed or replied to and become stale instead.
+// markOrphaned flags work items whose repository-qualified Hunk session is gone.
+// Hunk keeps review notes in session state, so restarting Hunk drops them; those
+// items can never be completed or replied to and become stale instead.
 func (p *HunkPoller) markOrphaned(sessions []HunkSession) int {
 	visible := make(map[string]struct{}, len(sessions))
 	for _, session := range sessions {
-		visible[session.SessionID] = struct{}{}
+		visible[filepath.Clean(session.RepoRoot)+":"+session.SessionID] = struct{}{}
 	}
 	orphaned := 0
 	for _, item := range p.Store.List() {
 		if item.Status == store.StatusStale {
 			continue
 		}
-		if _, ok := visible[item.ReviewID]; ok {
+		if _, ok := visible[item.Repository+":"+item.ReviewID]; ok {
 			continue
 		}
 		if _, err := p.Store.MarkStale(item.ID); err == nil {
@@ -258,7 +269,7 @@ func (p *HunkPoller) markOrphaned(sessions []HunkSession) int {
 }
 
 func (p *HunkPoller) queueComment(result *PollResult, repository, revision, sessionID, commentID, filePath, hunkID string, startLine, endLine int, comment, rationale, anchor string) error {
-	if commentID == "" || comment == "" || p.Store.Has(sessionID+":"+commentID) {
+	if commentID == "" || comment == "" || p.Store.Has(repository+":"+sessionID+":"+commentID) {
 		return nil
 	}
 	text := comment
@@ -280,7 +291,7 @@ func (p *HunkPoller) queueComment(result *PollResult, repository, revision, sess
 // ReplyToComment posts an agent response on the Hunk comment thread that
 // produced the work item. The comment itself is never edited or deleted; the
 // reviewer keeps control of the thread.
-func (p *HunkPoller) ReplyToComment(ctx context.Context, sessionID, commentID, summary, author string) error {
+func (p *HunkPoller) ReplyToComment(ctx context.Context, repository, sessionID, commentID, summary, author string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.Runner == nil {
@@ -293,7 +304,7 @@ func (p *HunkPoller) ReplyToComment(ctx context.Context, sessionID, commentID, s
 	if command == "" {
 		command = "hunk"
 	}
-	args := []string{"session", "comment", "add", sessionID, "--reply-to", commentID, "--summary", summary}
+	args := []string{"session", "comment", "add", sessionID, "--repo", repository, "--reply-to", commentID, "--summary", summary}
 	if author != "" {
 		args = append(args, "--author", author)
 	}
@@ -321,9 +332,9 @@ func containsReviewNote(notes []HunkReviewNote, id string) bool {
 	return false
 }
 
-func (p *HunkPoller) markStale(sessionID, revision string) {
+func (p *HunkPoller) markStale(repository, sessionID, revision string) {
 	for _, item := range p.Store.List() {
-		if item.ReviewID == sessionID && item.DiffRevision != revision && item.Status != store.StatusReady && item.Status != store.StatusStale {
+		if item.Repository == repository && item.ReviewID == sessionID && item.DiffRevision != revision && item.Status != store.StatusReady && item.Status != store.StatusStale {
 			_, _ = p.Store.MarkStale(item.ID)
 		}
 	}
@@ -345,6 +356,18 @@ func diffRevision(sessionID string, patches map[string]string) string {
 	}
 	sum := sha256.Sum256([]byte(content.String()))
 	return hex.EncodeToString(sum[:])
+}
+
+func matchesRepository(path string, roots map[string]struct{}) bool {
+	if path == "" {
+		return false
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	_, matched := roots[filepath.Clean(absolute)]
+	return matched
 }
 
 func samePath(left, right string) bool {

@@ -28,6 +28,15 @@ func TestRunHelp(t *testing.T) {
 	}
 }
 
+func TestRunRejectsSessionWithMultipleRepositories(t *testing.T) {
+	firstRepository := t.TempDir()
+	secondRepository := t.TempDir()
+	err := run(stringListFlag{firstRepository, secondRepository}, "", 0, "hunk", "session-1", true)
+	if err == nil || !strings.Contains(err.Error(), "-session can only be used with one -repo") {
+		t.Fatalf("expected multiple-repository session selector error, got %v", err)
+	}
+}
+
 func TestRunInvalidArgs(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := Run([]string{"-unknown"}, &stdout, &stderr); code != exitFailure {

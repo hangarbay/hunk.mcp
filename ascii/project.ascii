@@ -22,18 +22,24 @@ feature system_architecture
                                | bridge package|
                                +-------+-------+
                                        |
-                         +-------------+-------------+
-                         |             |             |
-                    +----v----+   +----v----+   +----v----+
-                    | Hunk    |   | Store   |   | MCP     |
-                    +---------+   +---------+   +---------+
+                               +---------------+
+                               | Hunk adapter  |
+                               +-------+-------+
+                                       |
+                               +---------------+
+                               | Pollers       |
+                               +-------+-------+
+                                       |
+                               +-------+-------+
+                               | Store, MCP    |
+                               +---------------+
 
   relationships component_composition
     +----------+  composition 1  +---------+
     | CLI      |================>| Bridge  |
     +----------+ owns lifecycle  +----+----+
                                       |
-                                      +---- has-a 1 ----> HunkPoller
+                                      +---- has-a 1 ----> MultiRepositoryPoller
                                       |
                                       +---- has-a 1 ----> WorkStore
 
@@ -45,24 +51,22 @@ feature system_architecture
        |                     |                       |                        |
        |                     |                       |                        |
        | start process       |                       |                        |
-       |-------------------->| resolve repository    |                        |
+       |-------------------->| resolve repo roots    |                        |
        |                     |---------------------->|                        |
        |                     |<----------------------|                        |
        |                     | open store            |                        |
-       |                     |----------------------------------------------->|
-       |                     |<-----------------------------------------------|
+       |                     |---------------------->|                        |
+       |                     |<----------------------|                        |
        |                     | serve MCP stdio       |                        |
-       |<--------------------|                       |                        |
-       |                     |                       |                        |
 
   MUST compose the CLI, Hunk adapter, work store, MCP bridge, and version module.
   MUST keep command-entry code thin; runtime wiring and process exit codes belong
   to internal/cli.
-  MUST support a per-process repository selection that resolves from any cwd.
+  MUST support one or more explicitly configured repository roots in one process.
 
-  example directory_independent_launch
-    Crush starts hunk-mcp in /checkout/internal/pkg
-    => CLI resolves repo root /checkout and polls matching Hunk sessions
+  example multi_repository_launch
+    Crush starts hunk-mcp from /workspace with two child repositories configured
+    => sessions from both child repository roots are available through one MCP server
 
 feature verification_and_release
   input: None

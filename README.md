@@ -17,9 +17,9 @@ A local MCP server that polls Hunk's session daemon for review comments and diff
 go run ./cmd/hunk-mcp
 ```
 
-`-repo` defaults to the current directory and resolves to its Git work-tree root. Each Crush session can therefore launch the same command from its own checkout or subdirectory. Use `-repo <path>` only to target a different checkout, and `-session <id>` to pin one session when multiple reviews share that repository.
+`-repo` defaults to the current directory and resolves to its Git work-tree root. Repeat `-repo <path>` to manage multiple independent Git repositories from one Crush MCP server, for example `hunk-mcp -repo ./api -repo ./web -repo ./worker`. The server polls Hunk sessions rooted at any configured repository. `-session <id>` can pin a session only when one repository is configured.
 
-The stdio server polls matching Hunk sessions every two seconds by default. Configure this with `-poll-interval`; select a Hunk executable with `-hunk-command`. The local durable store defaults to `<repo>/.hunk-mcp/work.json`; override it with `-store`. This file contains review text and paths, so keep it local.
+The stdio server polls matching Hunk sessions every two seconds by default. Configure this with `-poll-interval`; select a Hunk executable with `-hunk-command`. The local durable store defaults to `<first-repo>/.hunk-mcp/work.json`; override it with `-store`. Each queued item carries its repository root and uses repository-qualified identity, so duplicate session/comment IDs in different checkouts do not collide. Manual dispatch requires the configured `repository` path when multiple repositories are set. This file contains review text and paths, so keep it local.
 
 ## Installation
 
